@@ -10,7 +10,8 @@ from sqlalchemy import (
     DateTime,
     Uuid,
     func,
-    Index
+    Index,
+    Boolean
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -74,6 +75,31 @@ class OrderConfirmation(Base):
         DateTime(timezone=True),
         nullable=True
     )
+
+    user_approved: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false"
+    )
+
+    high_value_approved: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false"
+    )
+
+    approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+
+    high_value_approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True
+    )
+
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
