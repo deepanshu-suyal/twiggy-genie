@@ -1,4 +1,4 @@
-
+﻿
 import asyncio
 import os
 
@@ -41,6 +41,17 @@ async def main():
             for tool in tools.tools:
                 print("-", tool.name)
 
+            # 2. Get current user profile
+            print("\nGetting user profile...")
+
+            profile_result = await client.call_tool(
+                "get_my_profile",
+                {}
+            )
+
+            print("\nUser Profile:")
+            print(profile_result)
+
             # print("\nAdding dish to cart...")
 
             # add_result = await client.call_tool(
@@ -54,6 +65,19 @@ async def main():
             # print("\nAdd to cart result:")
             # print(add_result)
 
+            # Add dish through MCP
+            print("\nAdding Idli Sambar through MCP...")
+
+            add_result = await client.call_tool(
+                "add_to_cart",
+                {
+                    "dish_id": "D0005",
+                    "quantity": 1
+                }
+            )
+
+            print("\nAdd to cart result:")
+            print(add_result)
             # 2. View existing cart (read-only)
             print("\nViewing current cart...")
 
@@ -100,3 +124,5 @@ async def main():
 
 if __name__ == "__main__":
     asyncio.run(main())
+
+

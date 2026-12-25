@@ -4,17 +4,20 @@ import json
 from langchain_core.tools import tool
 
 from agent.mcp_client import TwiggyMCPClient
-
+from agent.request_context import user_access_token
 
 
 async def call_mcp(tool_name: str, arguments: dict):
-    """
-    Connect to MCP, execute a tool,
-    and return its result without crashing
-    on expected business validation errors.
-    """
 
-    client = TwiggyMCPClient()
+    token = user_access_token.get()
+
+    if not token:
+        return {
+            "success": False,
+            "error": "Authentication token is missing."
+        }
+
+    client = TwiggyMCPClient(token=token)
 
     try:
         await client.connect()
@@ -24,8 +27,8 @@ async def call_mcp(tool_name: str, arguments: dict):
             arguments
         )
 
-        # Extract MCP response
         for item in result.content:
+
             if hasattr(item, "text"):
                 try:
                     response = json.loads(item.text)
@@ -48,10 +51,10 @@ async def call_mcp(tool_name: str, arguments: dict):
 
         return None
 
-    except Exception as exc:
+    except Exception:
         return {
             "success": False,
-            "error": str(exc)
+            "error": f"Unable to execute MCP tool: {tool_name}"
         }
 
     finally:
@@ -59,59 +62,35 @@ async def call_mcp(tool_name: str, arguments: dict):
 
 
 @tool
-async def search_restaurants(
-    cuisine: str | None = None
-):
-    """
-    Search restaurants in the authenticated user's saved city.
-    The backend automatically retrieves the city from the user profile.
-    Optionally filter by cuisine.
-    """
+async def search_restaurants(cuisine: str | None = None):
+    """Search restaurants in the authenticated user's saved city."""
 
     return await call_mcp(
         "search_restaurants_tool",
-        {
-            "cuisine": cuisine
-        }
+        {"cuisine": cuisine}
     )
 
 
 @tool
 async def get_menu(restaurant_id: str):
-    """
-    Retrieve the menu of a restaurant
-    using its restaurant ID.
-    """
+    """Retrieve a restaurant's menu."""
 
     return await call_mcp(
         "get_menu",
-        {
-            "restaurant_id": restaurant_id
-        }
+        {"restaurant_id": restaurant_id}
     )
 
 
 @tool
 async def view_cart():
-    """
-    View the authenticated user's current cart.
-    This tool does not modify the cart.
-    """
+    """View the authenticated user's cart."""
 
-    return await call_mcp(
-        "view_cart",
-        {}
-    )
+    return await call_mcp("view_cart", {})
 
 
 @tool
 async def add_to_cart(dish_id: str, quantity: int):
-    """
-    Add a dish to the authenticated user's cart.
-
-    Use the exact dish ID returned by the restaurant menu.
-    Quantity must be a positive integer.
-    """
+    """Add a dish to the authenticated user's cart."""
 
     if quantity < 1 or quantity > 20:
         return {
@@ -128,19 +107,41 @@ async def add_to_cart(dish_id: str, quantity: int):
     )
 
 
+@tool
+async def update_delivery_address(address: str):
+    """
+    Update the authenticated user's delivery address.
+
+    Use this tool when the user explicitly provides or changes
+    their delivery address. Never accept a user ID or token
+    from the user's message.
+    """
+
+    address = address.strip()
+
+    if not address:
+        return {
+            "success": False,
+            "error": "Delivery address cannot be empty."
+        }
+
+    if len(address) > 500:
+        return {
+            "success": False,
+            "error": "Delivery address cannot exceed 500 characters."
+        }
+
+    return await call_mcp(
+        "update_delivery_address",
+        {"address": address}
+    )
+
 
 @tool
 async def preview_order():
-    """
-    Generate a preview of the authenticated user's order.
-    Returns order details without exposing the private
-    confirmation ID to the language model.
-    """
+    """Prepare an order preview without exposing its confirmation ID."""
 
-    result = await call_mcp(
-        "preview_order",
-        {}
-    )
+    result = await call_mcp("preview_order", {})
 
     if not isinstance(result, dict):
         return {
@@ -151,7 +152,6 @@ async def preview_order():
     if result.get("success") is False or result.get("error"):
         return result
 
-    # Do not expose confirmation_id to Gemini.
     return {
         "success": True,
         "restaurant_id": result.get("restaurant_id"),
@@ -164,33 +164,42 @@ async def preview_order():
             result.get("additional_confirmation_required", False)
     }
 
+
 @tool
-async def track_order(order_id: str) -> str:
-    """Track an existing food order using its order ID."""
+async def track_order(order_id: str):
+    """Track an existing food order."""
+
     return await call_mcp(
         "track_order",
         {"order_id": order_id}
     )
 
+
 @tool
 async def cancel_order(order_id: str):
-    """
-    Cancel an existing order using its order ID.
-    Only cancel when the user explicitly requests cancellation.
-    """
+    """Cancel an order only when explicitly requested."""
+
     return await call_mcp(
         "cancel_order",
-        {
-            "order_id": order_id
-        }
+        {"order_id": order_id}
     )
 
-# Tools available to the Genie Agent
+
+
+@tool
+async def clear_cart():
+    """Clear all items from the authenticated user's active cart."""
+
+    return await call_mcp("clear_cart", {})
+
+
 genie_tools = [
     search_restaurants,
     get_menu,
     view_cart,
+    clear_cart,
     add_to_cart,
+    update_delivery_address,
     preview_order,
     track_order,
     cancel_order,

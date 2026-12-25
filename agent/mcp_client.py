@@ -1,6 +1,5 @@
 
 import os
-import json
 
 import httpx2
 
@@ -14,20 +13,20 @@ load_dotenv()
 
 class TwiggyMCPClient:
 
-    def __init__(self):
-        self.token = os.getenv("TWIGGY_ACCESS_TOKEN")
+    def __init__(self, token: str | None = None):
+        self.token = token or os.getenv("TWIGGY_ACCESS_TOKEN")
         self.app_secret = os.getenv("TWIGGY_MCP_APP_SECRET")
-        self.server_url = "http://127.0.0.1:8001/mcp"
+
+        self.server_url = os.getenv(
+            "TWIGGY_MCP_SERVER_URL",
+            "http://127.0.0.1:8001/mcp"
+        )
 
         if not self.token:
-            raise ValueError(
-                "TWIGGY_ACCESS_TOKEN is missing from .env"
-            )
+            raise ValueError("User access token is missing.")
 
         if not self.app_secret:
-            raise ValueError(
-                "TWIGGY_MCP_APP_SECRET is missing from .env"
-            )
+            raise ValueError("TWIGGY_MCP_APP_SECRET is missing.")
 
         self.http_client = None
         self.transport = None
@@ -68,68 +67,17 @@ class TwiggyMCPClient:
     async def list_tools(self):
 
         if not self.client:
-            raise RuntimeError(
-                "MCP client is not connected"
-            )
+            raise RuntimeError("MCP client is not connected")
 
         result = await self.client.list_tools()
         return result.tools
 
-
     async def call_tool(self, tool_name, arguments):
 
         if not self.client:
-            raise RuntimeError(
-                "MCP client is not connected"
-            )
+            raise RuntimeError("MCP client is not connected")
 
-        result = await self.client.call_tool(
+        return await self.client.call_tool(
             tool_name,
             arguments
         )
-
-        # Return the complete MCP response.
-        # Let agent/tools.py handle tool errors.
-        return result
-
-
-
-async def main():
-
-    mcp_client = TwiggyMCPClient()
-
-    try:
-        await mcp_client.connect()
-
-        print("\nConnected to Twiggy MCP Server!")
-
-        tools = await mcp_client.list_tools()
-
-        print("\nAvailable MCP tools:")
-
-        for tool in tools:
-            print("-", tool.name)
-
-        print("\nTesting restaurant search...")
-
-        result = await mcp_client.call_tool(
-            "search_restaurants_tool",
-            {
-                "city": "Bengaluru",
-                "cuisine": None
-            }
-        )
-
-        print("\nRestaurant search result:")
-
-        for item in result.content:
-            if hasattr(item, "text"):
-                print(item.text)
-
-    finally:
-        await mcp_client.disconnect()
-
-
-if __name__ == "__main__":
-    import asyncio
-    asyncio.run(main())

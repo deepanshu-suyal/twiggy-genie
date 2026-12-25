@@ -262,3 +262,25 @@ def delete_item_from_cart(
         raise
 
     return get_active_cart(db, user.id)
+
+
+
+def clear_cart(db: Session, user: User):
+    """Remove all items from the authenticated user's active cart."""
+
+    cart = get_active_cart(db, user.id)
+
+    if not cart:
+        return None
+
+    try:
+        for item in list(cart.items):
+            db.delete(item)
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    return get_active_cart(db, user.id)
