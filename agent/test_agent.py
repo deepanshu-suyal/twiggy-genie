@@ -42,6 +42,10 @@ async def main():
 
         if isinstance(response.content, str):
             print(response.content)
+        elif isinstance(response.content, list):
+            for block in response.content:
+                if isinstance(block, dict) and block.get("type") == "text":
+                    print(block.get("text", ""))
         else:
             print(response.content)
 

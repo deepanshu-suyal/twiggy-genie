@@ -65,6 +65,7 @@ def validate_dish_for_user(dish: Dish, user: User):
         "veg",
         "jain",
         "eggetarian",
+        "nonveg"
     }
 
     allowed_dish_types = {

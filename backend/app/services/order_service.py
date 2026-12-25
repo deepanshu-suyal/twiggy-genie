@@ -337,7 +337,7 @@ def place_order(db: Session, user, confirmation_id: str):
             detail="Dish prices changed. Please preview your order again"
         )
 
-    
+
     # 8. Enforce database-recorded user approval
     if not confirmation.user_approved:
         raise HTTPException(
@@ -502,4 +502,3 @@ def advance_order_status(
     db.refresh(order)
 
     return order
-

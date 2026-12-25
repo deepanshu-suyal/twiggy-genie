@@ -78,7 +78,7 @@ def register_order_tools(mcp):
     # TOOL 2: PLACE ORDER
     # -----------------------------------------
 
-    
+
     @mcp.tool()
     def place_order(
         confirmation_id: str,

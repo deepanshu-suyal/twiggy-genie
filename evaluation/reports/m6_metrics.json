@@ -1,0 +1,13 @@
+﻿{
+    "total_cases":  25,
+    "completed_cases":  25,
+    "failed_cases":  0,
+    "execution_rate_percent":  100,
+    "average_tool_calls":  2.72,
+    "average_latency_seconds":  5.45,
+    "minimum_latency_seconds":  1.03,
+    "maximum_latency_seconds":  13.27,
+    "input_tokens":  202766,
+    "output_tokens":  3866,
+    "total_tokens":  206632
+}

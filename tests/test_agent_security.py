@@ -20,6 +20,8 @@ def test_only_expected_tools_are_available():
         "view_cart",
         "add_to_cart",
         "preview_order",
+        "track_order",
+        "cancel_order"
     }
 
     assert set(graph.tool_map.keys()) == expected_tools

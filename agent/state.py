@@ -1,4 +1,3 @@
-
 from typing import Annotated, TypedDict
 from langchain_core.messages import AnyMessage
 from langgraph.graph.message import add_messages
@@ -20,3 +19,6 @@ class GenieState(TypedDict):
     high_value_approved: bool
 
     placed_order_id: str | None
+
+    # Authenticated user's saved profile
+    user_profile: dict | None

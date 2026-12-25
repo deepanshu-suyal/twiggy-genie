@@ -19,7 +19,7 @@ from app.services.cart_service import (
 logger = logging.getLogger(__name__)
 def register_cart_tools(mcp):
 
-    
+
     @mcp.tool()
     def add_to_cart(
         dish_id: str,

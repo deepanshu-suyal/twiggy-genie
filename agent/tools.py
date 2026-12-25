@@ -60,18 +60,17 @@ async def call_mcp(tool_name: str, arguments: dict):
 
 @tool
 async def search_restaurants(
-    city: str,
     cuisine: str | None = None
 ):
     """
-    Search restaurants in a city.
+    Search restaurants in the authenticated user's saved city.
+    The backend automatically retrieves the city from the user profile.
     Optionally filter by cuisine.
     """
 
     return await call_mcp(
         "search_restaurants_tool",
         {
-            "city": city,
             "cuisine": cuisine
         }
     )
@@ -196,4 +195,3 @@ genie_tools = [
     track_order,
     cancel_order,
 ]
-

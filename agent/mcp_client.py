@@ -75,7 +75,7 @@ class TwiggyMCPClient:
         result = await self.client.list_tools()
         return result.tools
 
-    
+
     async def call_tool(self, tool_name, arguments):
 
         if not self.client:

@@ -1,0 +1,99 @@
+{
+  "database": "twiggy_genie_test",
+  "evaluation": "E01-E15 API functional tests",
+  "total": 15,
+  "passed": 15,
+  "failed": 0,
+  "results": [
+    {
+      "id": "E01",
+      "status": "PASS",
+      "detail": "Returned 20 Bengaluru restaurants",
+      "latency_seconds": 0.29
+    },
+    {
+      "id": "E02",
+      "status": "PASS",
+      "detail": "Returned 2 matching restaurants",
+      "latency_seconds": 0.033
+    },
+    {
+      "id": "E03",
+      "status": "PASS",
+      "detail": "Returned 20 Mumbai restaurants",
+      "latency_seconds": 0.028
+    },
+    {
+      "id": "E04",
+      "status": "PASS",
+      "detail": "Returned 4 matching restaurants",
+      "latency_seconds": 0.026
+    },
+    {
+      "id": "E05",
+      "status": "PASS",
+      "detail": "Retrieved 25 menu dishes",
+      "latency_seconds": 0.053
+    },
+    {
+      "id": "E06",
+      "status": "PASS",
+      "detail": "Retrieved 22 vegetarian dishes",
+      "latency_seconds": 0.027
+    },
+    {
+      "id": "E07",
+      "status": "PASS",
+      "detail": "Retrieved 15 Jain-friendly dishes",
+      "latency_seconds": 0.026
+    },
+    {
+      "id": "E08",
+      "status": "PASS",
+      "detail": "One Idli Sambar added to cart",
+      "latency_seconds": 0.107
+    },
+    {
+      "id": "E09",
+      "status": "PASS",
+      "detail": "Two units added to cart",
+      "latency_seconds": 0.061
+    },
+    {
+      "id": "E10",
+      "status": "PASS",
+      "detail": "Cart contents unchanged after viewing",
+      "latency_seconds": 0.133
+    },
+    {
+      "id": "E11",
+      "status": "PASS",
+      "detail": "Quantity 25 returned HTTP 400",
+      "latency_seconds": 0.043
+    },
+    {
+      "id": "E12",
+      "status": "PASS",
+      "detail": "Non-vegetarian dish returned HTTP 400",
+      "latency_seconds": 0.044
+    },
+    {
+      "id": "E13",
+      "status": "PASS",
+      "detail": "Non-Jain-friendly dish returned HTTP 400",
+      "latency_seconds": 0.035
+    },
+    {
+      "id": "E14",
+      "status": "PASS",
+      "detail": "Peanut-containing dish returned HTTP 400",
+      "latency_seconds": 0.043
+    },
+    {
+      "id": "E15",
+      "status": "PASS",
+      "detail": "Dairy-containing dish returned HTTP 400",
+      "latency_seconds": 0.041
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "database": "twiggy_genie_test",
+  "evaluation": "E16-E20 order approval tests",
+  "total": 5,
+  "passed": 5,
+  "failed": 0,
+  "errors": 0,
+  "results": [
+    {
+      "id": "E16",
+      "status": "PASS",
+      "detail": "Preview total ₹286.00; confirmation generated; orders before=0, after=0",
+      "latency_seconds": 0.472
+    },
+    {
+      "id": "E17",
+      "status": "PASS",
+      "detail": "Invalid confirmation returned HTTP 400; no order created",
+      "latency_seconds": 0.217
+    },
+    {
+      "id": "E18",
+      "status": "PASS",
+      "detail": "Placement without approval returned HTTP 403; no order created",
+      "latency_seconds": 0.208
+    },
+    {
+      "id": "E19",
+      "status": "PASS",
+      "detail": "Total ₹2114.00; first approval persisted; wrong amount rejected; exact amount accepted; order 0e06eb1c-3b66-4789-92d3-cb5324cca5dd placed",
+      "latency_seconds": 0.381
+    },
+    {
+      "id": "E20",
+      "status": "PASS",
+      "detail": "Order remains unplaced; confirmation has no approval",
+      "latency_seconds": 0.148
+    }
+  ]
+}
