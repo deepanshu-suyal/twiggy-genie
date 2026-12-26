@@ -1,3 +1,4 @@
+import os
 from mcp.server import MCPServer
 
 from mcp_server.tools.restaurant_tools import register_restaurant_tools
@@ -36,6 +37,6 @@ def twiggy_status() -> str:
 if __name__ == "__main__":
     mcp.run(
         transport="streamable-http",
-        host="127.0.0.1",
-        port=8001
+        host="0.0.0.0",
+        port=int(os.environ.get("PORT", 8001))
     )
