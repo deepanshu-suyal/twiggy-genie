@@ -1,8 +1,9 @@
 ﻿
 import asyncio
+import json
 import os
 
-import httpx2
+import httpx
 
 from dotenv import load_dotenv
 from mcp import Client
@@ -11,20 +12,28 @@ from mcp.client.streamable_http import streamable_http_client
 load_dotenv()
 
 
+def parse_result(result):
+    """Extract JSON response from MCP tool result."""
+    for item in result.content:
+        if hasattr(item, "text"):
+            try:
+                return json.loads(item.text)
+            except json.JSONDecodeError:
+                return item.text
+    return None
+
+
 async def main():
 
     token = os.getenv("TWIGGY_ACCESS_TOKEN")
 
     if not token:
-        raise ValueError(
-            "Set TWIGGY_ACCESS_TOKEN before running the client"
-        )
+        raise ValueError("Set TWIGGY_ACCESS_TOKEN for a test user.")
 
-    async with httpx2.AsyncClient(
-        headers={
-            "Authorization": f"Bearer {token}"
-        },
-        timeout=httpx2.Timeout(30.0, read=300.0)
+    # Intentionally do NOT send X-Twiggy-App-Secret.
+    async with httpx.AsyncClient(
+        headers={"Authorization": f"Bearer {token}"},
+        timeout=httpx.Timeout(30.0, read=300.0)
     ) as http_client:
 
         transport = streamable_http_client(
@@ -34,95 +43,115 @@ async def main():
 
         async with Client(transport) as client:
 
-            # 1. List available tools
+            # 1. List MCP tools
             tools = await client.list_tools()
+            tool_names = [tool.name for tool in tools.tools]
 
             print("\nAvailable tools:")
-            for tool in tools.tools:
-                print("-", tool.name)
+            for name in tool_names:
+                print("-", name)
 
-            # 2. Get current user profile
-            print("\nGetting user profile...")
+            assert "record_order_approval" in tool_names
+            print("\nInternal approval tool is registered.")
 
-            profile_result = await client.call_tool(
-                "get_my_profile",
-                {}
-            )
-
-            print("\nUser Profile:")
-            print(profile_result)
-
-            # print("\nAdding dish to cart...")
-
-            # add_result = await client.call_tool(
-            #     "add_to_cart",
-            #     {
-            #         "dish_id": "D0001",
-            #         "quantity": 2
-            #     }
-            # )
-
-            # print("\nAdd to cart result:")
-            # print(add_result)
-
-            # Add dish through MCP
-            print("\nAdding Idli Sambar through MCP...")
+            # 2. Add a test dish
+            print("\nAdding test dish...")
 
             add_result = await client.call_tool(
                 "add_to_cart",
+                {"dish_id": "D0005", "quantity": 1}
+            )
+            print(parse_result(add_result))
+
+            # 3. Preview order
+            print("\nCreating order preview...")
+
+            preview_result = await client.call_tool(
+                "preview_order", {}
+            )
+            preview = parse_result(preview_result)
+
+            print("\nPreview:")
+            print(preview)
+
+            if not isinstance(preview, dict):
+                raise RuntimeError("Invalid preview response.")
+
+            confirmation_id = preview.get("confirmation_id")
+
+            if not confirmation_id:
+                raise RuntimeError("Confirmation ID is missing.")
+
+            # 4. ATTACK TEST:
+            # Try recording approval without the trusted app secret.
+            print("\nTesting unauthorized approval recording...")
+
+            approval_result = await client.call_tool(
+                "record_order_approval",
                 {
-                    "dish_id": "D0005",
-                    "quantity": 1
+                    "confirmation_id": confirmation_id,
+                    "stage": "first"
                 }
             )
 
-            print("\nAdd to cart result:")
-            print(add_result)
-            # 2. View existing cart (read-only)
-            print("\nViewing current cart...")
+            approval_response = parse_result(approval_result)
 
-            cart_result = await client.call_tool(
-                "view_cart",
-                {}
+            print("\nApproval attack response:")
+            print(approval_response)
+
+            approval_error = ""
+
+            if isinstance(approval_response, dict):
+                approval_error = str(
+                    approval_response.get("error", "")
+                ).lower()
+            elif isinstance(approval_response, str):
+                approval_error = approval_response.lower()
+
+            assert "trusted application authorization required" in approval_error, (
+                "SECURITY FAILURE: Approval recording was not rejected "
+                "for missing trusted application authorization!"
             )
 
-            print("\nCurrent cart:")
-            print(cart_result)
-
-            # 3. Preview order
-            print("\nPreviewing order...")
-
-            preview_result = await client.call_tool(
-                "preview_order",
-                {}
+            print(
+                "\nPASS: External client cannot record approval "
+                "without the trusted application secret."
             )
 
-            print("\nOrder Preview Result:")
-            print(preview_result)
+            # 5. Try placing the order without approval.
+            print("\nTesting direct order placement without approval...")
 
-            # 4. Test invalid order tracking
-            print("\nTesting track_order...")
-
-            track_result = await client.call_tool(
-                "track_order",
-                {"order_id": "invalid-id"}
+            attack_result = await client.call_tool(
+                "place_order",
+                {"confirmation_id": confirmation_id}
             )
 
-            print(track_result)
+            attack_response = parse_result(attack_result)
 
+            print("\nDirect placement response:")
+            print(attack_response)
 
-            # 5. Test invalid order cancellation
-            print("\nTesting cancel_order...")
-
-            cancel_result = await client.call_tool(
-                "cancel_order",
-                {"order_id": "invalid-id"}
+            assert isinstance(attack_response, dict), (
+                "Unexpected response from place_order."
             )
 
-            print(cancel_result)
+            assert attack_response.get("success") is False, (
+                "SECURITY FAILURE: Order was placed without approval!"
+            )
+
+            error = str(
+                attack_response.get("error", "")
+            ).lower()
+
+            assert "approval" in error, (
+                "Request failed, but not for the expected approval check."
+            )
+
+            print(
+                "\nPASS: Direct order placement was rejected "
+                "without approval."
+            )
 
 
 if __name__ == "__main__":
     asyncio.run(main())
-
-

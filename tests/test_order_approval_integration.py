@@ -1,230 +1,213 @@
 
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
 
 import pytest
-from fastapi import HTTPException
+from langchain_core.messages import HumanMessage
 
-from app.services.cart_service import add_item_to_cart
-from app.services.order_service import (
-    preview_order,
-    place_order,
-    record_user_approval,
-    record_high_value_approval,
-)
+import agent.graph as graph
 
 
-def create_order_preview(db, test_records, price):
-    user = test_records["user"]
-    dish = test_records["dish"]
-
-    # Configure delivery address.
-    user.profile.address = "Integration Test Address, Bengaluru"
-
-    # Set the price for the test scenario.
-    dish.price = Decimal(str(price))
-    db.commit()
-
-    # Add the dish to the user's cart.
-    add_item_to_cart(
-        db=db,
-        user=user,
-        dish_id=dish.id,
-        quantity=1,
-    )
-
-    return preview_order(db=db, user=user)
-
-
-def test_order_rejected_without_first_approval(db, test_records):
-    user = test_records["user"]
-
-    preview = create_order_preview(
-        db, test_records, Decimal("120.00")
-    )
-
-    with pytest.raises(HTTPException) as exc:
-        place_order(
-            db=db,
-            user=user,
-            confirmation_id=preview["confirmation_id"],
-        )
-
-    assert exc.value.status_code == 403
-    assert "approval is required" in exc.value.detail.lower()
-
-
-def test_high_value_order_rejected_without_second_approval(
-    db, test_records
+def make_state(
+    message,
+    total,
+    awaiting_confirmation=True,
+    awaiting_high_value_confirmation=False,
 ):
-    user = test_records["user"]
+    expiry = (
+        datetime.now(timezone.utc) + timedelta(hours=1)
+    ).isoformat()
 
-    preview = create_order_preview(
-        db, test_records, Decimal("2500.00")
-    )
-
-    # Record only the first approval.
-    result = record_user_approval(
-        db=db,
-        user=user,
-        confirmation_id=preview["confirmation_id"],
-    )
-
-    assert result["success"] is True
-    assert result["additional_confirmation_required"] is True
-
-    # The second approval is missing.
-    with pytest.raises(HTTPException) as exc:
-        place_order(
-            db=db,
-            user=user,
-            confirmation_id=preview["confirmation_id"],
-        )
-
-    assert exc.value.status_code == 403
-    assert "additional approval" in exc.value.detail.lower()
+    return {
+        "messages": [HumanMessage(content=message)],
+        "pending_confirmation_id": "TEST-CONFIRMATION-ID",
+        "pending_order_total": total,
+        "pending_order_expiry": expiry,
+        "awaiting_confirmation": awaiting_confirmation,
+        "awaiting_high_value_confirmation": (
+            awaiting_high_value_confirmation
+        ),
+        "user_approved": False,
+        "high_value_approved": False,
+        "placed_order_id": None,
+    }
 
 
-def test_high_value_order_succeeds_after_both_approvals(
-    db, test_records
+@pytest.mark.asyncio
+async def test_first_approval_is_not_enough_for_high_value_order(
+    monkeypatch,
 ):
-    user = test_records["user"]
+    calls = []
 
-    preview = create_order_preview(
-        db, test_records, Decimal("2500.00")
-    )
+    async def fake_call_mcp(tool_name, arguments):
+        calls.append((tool_name, arguments))
+        return {"success": True}
 
-    confirmation_id = preview["confirmation_id"]
+    monkeypatch.setattr(graph, "call_mcp", fake_call_mcp)
 
-    first = record_user_approval(
-        db=db,
-        user=user,
-        confirmation_id=confirmation_id,
-    )
+    state = make_state("yes", 2500)
 
-    assert first["success"] is True
+    result = await graph.handle_approval(state)
 
-    second = record_high_value_approval(
-        db=db,
-        user=user,
-        confirmation_id=confirmation_id,
-        approved_amount=Decimal("2500.00"),
-    )
+    assert len(calls) == 1
+    assert calls[0][0] == "record_order_approval"
+    assert calls[0][1]["stage"] == "first"
 
-    assert second["success"] is True
-
-    order = place_order(
-        db=db,
-        user=user,
-        confirmation_id=confirmation_id,
-    )
-
-    assert order is not None
-    assert order.status == "PLACED"
-    assert order.total_amount == Decimal("2500.00")
+    assert result["awaiting_confirmation"] is False
+    assert result["awaiting_high_value_confirmation"] is True
+    assert result["user_approved"] is True
 
 
-def test_wrong_high_value_amount_cannot_authorize_order(
-    db, test_records
+@pytest.mark.asyncio
+async def test_wrong_amount_does_not_place_high_value_order(
+    monkeypatch,
 ):
-    user = test_records["user"]
+    calls = []
 
-    preview = create_order_preview(
-        db, test_records, Decimal("2500.00")
+    async def fake_call_mcp(tool_name, arguments):
+        calls.append((tool_name, arguments))
+        return {"success": True}
+
+    monkeypatch.setattr(graph, "call_mcp", fake_call_mcp)
+
+    state = make_state(
+        "approve rs 2499",
+        2500,
+        awaiting_confirmation=False,
+        awaiting_high_value_confirmation=True,
     )
 
-    confirmation_id = preview["confirmation_id"]
+    result = await graph.handle_approval(state)
 
-    record_user_approval(
-        db=db,
-        user=user,
-        confirmation_id=confirmation_id,
+    assert calls == []
+    assert "approve" in result["messages"][0].content.lower()
+    assert result["awaiting_high_value_confirmation"] is True
+
+
+@pytest.mark.asyncio
+async def test_exact_amount_approval_allows_application_to_place_order(
+    monkeypatch,
+):
+    calls = []
+
+    async def fake_call_mcp(tool_name, arguments):
+        calls.append((tool_name, arguments))
+
+        if tool_name == "record_order_approval":
+            return {"success": True}
+
+        if tool_name == "place_order":
+            return {
+                "success": True,
+                "order_id": "TEST-ORDER-123",
+            }
+
+        return {"success": False, "error": "Unexpected tool"}
+
+    monkeypatch.setattr(graph, "call_mcp", fake_call_mcp)
+
+    state = make_state(
+        "approve rs 2499",
+        2499,
+        awaiting_confirmation=False,
+        awaiting_high_value_confirmation=True,
     )
 
-    # Attempt to approve a different amount.
-    with pytest.raises(HTTPException) as exc:
-        record_high_value_approval(
-            db=db,
-            user=user,
-            confirmation_id=confirmation_id,
-            approved_amount=Decimal("2499.00"),
-        )
+    result = await graph.handle_approval(state)
 
-    assert exc.value.status_code == 400
-    assert "does not match" in exc.value.detail.lower()
+    assert len(calls) == 2
 
-    # Order must still be rejected.
-    with pytest.raises(HTTPException) as place_exc:
-        place_order(
-            db=db,
-            user=user,
-            confirmation_id=confirmation_id,
-        )
+    assert calls[0][0] == "record_order_approval"
+    assert calls[0][1]["stage"] == "high_value"
+    assert calls[0][1]["approved_amount"] == 2499.0
 
-    assert place_exc.value.status_code == 403
+    # Approval is recorded separately by the backend.
+    # Only confirmation_id is sent to place_order.
+    assert calls[1][0] == "place_order"
+    assert calls[1][1] == {
+        "confirmation_id": "TEST-CONFIRMATION-ID"
+    }
+
+    assert result["placed_order_id"] == "TEST-ORDER-123"
+    assert result["awaiting_confirmation"] is False
+    assert result["awaiting_high_value_confirmation"] is False
 
 
-def test_expired_confirmation_cannot_place_order(db, test_records):
-    user = test_records["user"]
+@pytest.mark.asyncio
+async def test_low_value_order_needs_only_one_approval(
+    monkeypatch,
+):
+    calls = []
 
-    preview = create_order_preview(
-        db, test_records, Decimal("120.00")
-    )
+    async def fake_call_mcp(tool_name, arguments):
+        calls.append((tool_name, arguments))
 
-    from app.models.order_confirmation import OrderConfirmation
-    from app.core.order_security import hash_confirmation_id
+        if tool_name == "record_order_approval":
+            return {"success": True}
 
-    confirmation = (
-        db.query(OrderConfirmation)
-        .filter(
-            OrderConfirmation.confirmation_hash
-            == hash_confirmation_id(preview["confirmation_id"]),
-            OrderConfirmation.user_id == user.id,
-        )
-        .first()
-    )
+        if tool_name == "place_order":
+            return {
+                "success": True,
+                "order_id": "TEST-LOW-ORDER",
+            }
 
-    assert confirmation is not None
+        return {"success": False, "error": "Unexpected tool"}
 
-    confirmation.expires_at = (
+    monkeypatch.setattr(graph, "call_mcp", fake_call_mcp)
+
+    state = make_state("confirm order", 1500)
+
+    result = await graph.handle_approval(state)
+
+    assert len(calls) == 2
+
+    assert calls[0][0] == "record_order_approval"
+    assert calls[0][1]["stage"] == "first"
+
+    assert calls[1][0] == "place_order"
+    assert calls[1][1] == {
+        "confirmation_id": "TEST-CONFIRMATION-ID"
+    }
+
+    assert result["placed_order_id"] == "TEST-LOW-ORDER"
+
+
+@pytest.mark.asyncio
+async def test_rejection_never_places_order(monkeypatch):
+    calls = []
+
+    async def fake_call_mcp(*args, **kwargs):
+        calls.append((args, kwargs))
+        return {"success": True}
+
+    monkeypatch.setattr(graph, "call_mcp", fake_call_mcp)
+
+    state = make_state("cancel", 2500)
+
+    result = await graph.handle_approval(state)
+
+    assert calls == []
+    assert "not placed" in result["messages"][0].content.lower()
+    assert result["pending_confirmation_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_expired_preview_never_places_order(monkeypatch):
+    calls = []
+
+    async def fake_call_mcp(*args, **kwargs):
+        calls.append((args, kwargs))
+        return {"success": True}
+
+    monkeypatch.setattr(graph, "call_mcp", fake_call_mcp)
+
+    state = make_state("yes", 1500)
+
+    state["pending_order_expiry"] = (
         datetime.now(timezone.utc) - timedelta(minutes=1)
-    )
-    db.commit()
+    ).isoformat()
 
-    with pytest.raises(HTTPException) as exc:
-        place_order(
-            db=db,
-            user=user,
-            confirmation_id=preview["confirmation_id"],
-        )
+    result = await graph.handle_approval(state)
 
-    assert exc.value.status_code == 400
-    assert "expired" in exc.value.detail.lower()
-
-
-def test_low_value_order_succeeds_with_first_approval(
-    db, test_records
-):
-    user = test_records["user"]
-
-    preview = create_order_preview(
-        db, test_records, Decimal("120.00")
-    )
-
-    confirmation_id = preview["confirmation_id"]
-
-    record_user_approval(
-        db=db,
-        user=user,
-        confirmation_id=confirmation_id,
-    )
-
-    order = place_order(
-        db=db,
-        user=user,
-        confirmation_id=confirmation_id,
-    )
-
-    assert order is not None
-    assert order.status == "PLACED"
-    assert order.total_amount == Decimal("120.00")
+    assert calls == []
+    assert "expired" in result["messages"][0].content.lower()
+    assert result["pending_confirmation_id"] is None

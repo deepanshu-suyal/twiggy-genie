@@ -1,13 +1,29 @@
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
-from app.core.dependencies import get_current_user, get_db
+from app.core.dependencies import (
+    get_current_user,
+    get_db,
+    bearer_scheme
+)
 from app.models.user import User
+from app.schemas.auth import (
+    RegisterRequest,
+    LoginRequest,
+    AuthTokenResponse,
+    MessageResponse
+)
 from app.schemas.user import (
     UserProfileUpdate,
     UserProfileResponse,
     UserPreferencesUpdate
+)
+from app.services.auth_service import (
+    register_user,
+    authenticate_user,
+    revoke_access_token
 )
 
 
@@ -15,6 +31,73 @@ router = APIRouter(
     prefix="/api/auth",
     tags=["Authentication"]
 )
+
+
+@router.post(
+    "/register",
+    response_model=AuthTokenResponse,
+    status_code=status.HTTP_201_CREATED
+)
+def register(
+    profile_data: RegisterRequest,
+    db: Session = Depends(get_db)
+):
+    try:
+        user, token = register_user(db, profile_data)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc)
+        )
+
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user_id": user.id
+    }
+
+
+@router.post("/login", response_model=AuthTokenResponse)
+def login(
+    credentials: LoginRequest,
+    db: Session = Depends(get_db)
+):
+    result = authenticate_user(
+        db,
+        credentials.email,
+        credentials.password
+    )
+
+    if not result:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password"
+        )
+
+    user, token = result
+
+    return {
+        "access_token": token,
+        "token_type": "bearer",
+        "user_id": user.id
+    }
+
+
+@router.post("/logout", response_model=MessageResponse)
+def logout(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    revoked = revoke_access_token(db, credentials.credentials)
+
+    if not revoked:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token is invalid or already revoked"
+        )
+
+    return {"message": "Successfully logged out"}
 
 
 @router.get("/me", response_model=UserProfileResponse)

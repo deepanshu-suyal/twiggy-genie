@@ -63,11 +63,17 @@ async def call_mcp(tool_name: str, arguments: dict):
 
 @tool
 async def search_restaurants(cuisine: str | None = None):
-    """Search restaurants in the authenticated user's saved city."""
+    """
+    Search restaurants in the authenticated user's saved city.
+    The backend automatically retrieves the city from the user profile.
+    Optionally filter by cuisine.
+    """
 
     return await call_mcp(
-        "search_restaurants_tool",
-        {"cuisine": cuisine}
+        "search_restaurants",
+        {
+            "cuisine": cuisine
+        }
     )
 
 
@@ -163,6 +169,8 @@ async def preview_order():
         "additional_confirmation_required":
             result.get("additional_confirmation_required", False)
     }
+
+
 
 
 @tool

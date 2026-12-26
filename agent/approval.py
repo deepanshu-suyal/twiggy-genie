@@ -1,6 +1,7 @@
 
 import re
 
+from decimal import Decimal, InvalidOperation
 
 APPROVAL_PHRASES = {
     "yes",
@@ -40,17 +41,27 @@ def is_explicit_rejection(message: str) -> bool:
 
 
 
+
 def is_high_value_approval(message: str, total: float) -> bool:
     normalized = normalize_message(message)
 
-    amount = f"{total:.2f}".rstrip("0").rstrip(".")
+    try:
+        amount_decimal = Decimal(str(total))
 
-    accepted_phrases = {
-        f"approve ₹{amount}",
-        f"approve rs {amount}",
-        f"i approve ₹{amount}",
-        f"i approve rs {amount}",
-        f"confirm ₹{amount}",
-    }
+        if not amount_decimal.is_finite() or amount_decimal <= 0:
+            return False
 
-    return normalized in accepted_phrases
+        amount = format(
+            amount_decimal.quantize(Decimal("0.01")),
+            "f"
+        ).rstrip("0").rstrip(".")
+
+        accepted_phrases = {
+            f"approve rs {amount}",
+            f"i approve rs {amount}",
+        }
+
+        return normalized in accepted_phrases
+
+    except (InvalidOperation, ValueError):
+        return False

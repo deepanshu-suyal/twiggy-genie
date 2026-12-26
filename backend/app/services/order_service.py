@@ -1,3 +1,4 @@
+
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import UUID
@@ -15,12 +16,21 @@ from app.models.user import User
 from app.core.order_security import (
     generate_confirmation_id,
     hash_confirmation_id,
-    generate_cart_fingerprint
+    generate_cart_fingerprint,
 )
 
+from app.services.cart_service import validate_dish_for_user
 
 
-def get_confirmation_for_approval(db: Session, user, confirmation_id: str):
+# =========================================
+# CONFIRMATION VALIDATION
+# =========================================
+
+def get_confirmation_for_approval(
+    db: Session,
+    user: User,
+    confirmation_id: str
+):
     confirmation = (
         db.query(OrderConfirmation)
         .filter(
@@ -55,11 +65,28 @@ def get_confirmation_for_approval(db: Session, user, confirmation_id: str):
     return confirmation
 
 
-def record_user_approval(db: Session, user, confirmation_id: str):
+# =========================================
+# FIRST USER APPROVAL
+# =========================================
+
+
+def record_user_approval(
+    db: Session,
+    user: User,
+    confirmation_id: str
+):
     try:
         confirmation = get_confirmation_for_approval(
-            db, user, confirmation_id
+            db=db,
+            user=user,
+            confirmation_id=confirmation_id
         )
+
+        if confirmation.user_approved:
+            raise HTTPException(
+                status_code=409,
+                detail="First approval has already been recorded."
+            )
 
         confirmation.user_approved = True
         confirmation.approved_at = datetime.now(timezone.utc)
@@ -78,21 +105,34 @@ def record_user_approval(db: Session, user, confirmation_id: str):
         raise
 
 
+# =========================================
+# SECOND APPROVAL FOR HIGH-VALUE ORDERS
+# =========================================
+
+
 def record_high_value_approval(
     db: Session,
-    user,
+    user: User,
     confirmation_id: str,
     approved_amount: Decimal
 ):
     try:
         confirmation = get_confirmation_for_approval(
-            db, user, confirmation_id
+            db=db,
+            user=user,
+            confirmation_id=confirmation_id
         )
 
         if not confirmation.user_approved:
             raise HTTPException(
                 status_code=400,
                 detail="First approval is required."
+            )
+
+        if confirmation.high_value_approved:
+            raise HTTPException(
+                status_code=409,
+                detail="High-value approval has already been recorded."
             )
 
         if confirmation.total_amount <= Decimal("2000.00"):
@@ -122,8 +162,43 @@ def record_high_value_approval(
         raise
 
 
-def preview_order(db: Session, user):
-    # 1. Get the user's active cart
+
+# =========================================
+# SHARED CART VALIDATION
+# =========================================
+
+def validate_cart_for_checkout(cart, user):
+    """
+    Revalidate every dish against the user's current
+    dietary preference and allergen restrictions.
+    """
+
+    if not cart or not cart.items:
+        raise HTTPException(
+            status_code=400,
+            detail="Your cart is empty"
+        )
+
+    for item in cart.items:
+        if not item.dish:
+            raise HTTPException(
+                status_code=400,
+                detail="A dish in your cart is unavailable."
+            )
+
+        validate_dish_for_user(
+            dish=item.dish,
+            user=user
+        )
+
+
+# =========================================
+# PREVIEW ORDER
+# =========================================
+
+def preview_order(db: Session, user: User):
+
+    # 1. Get active cart
     cart = (
         db.query(Cart)
         .filter(
@@ -139,7 +214,10 @@ def preview_order(db: Session, user):
             detail="Your cart is empty"
         )
 
-    # 2. Check delivery address
+    # 2. Validate current dietary preferences and allergens
+    validate_cart_for_checkout(cart, user)
+
+    # 3. Validate delivery address
     profile = user.profile
 
     if not profile or not profile.address:
@@ -148,11 +226,11 @@ def preview_order(db: Session, user):
             detail="Please update your delivery address first"
         )
 
-    # 3. Get restaurant from the first dish
+    # 4. Identify restaurant
     first_dish = cart.items[0].dish
     restaurant_id = first_dish.restaurant_id
 
-    # 4. Ensure all dishes belong to the same restaurant
+    # 5. Prevent multiple restaurant orders
     for item in cart.items:
         if item.dish.restaurant_id != restaurant_id:
             raise HTTPException(
@@ -160,10 +238,12 @@ def preview_order(db: Session, user):
                 detail="All cart items must belong to one restaurant"
             )
 
-    # 5. Check restaurant availability
-    restaurant = db.query(Restaurant).filter(
-        Restaurant.id == restaurant_id
-    ).first()
+    # 6. Validate restaurant availability
+    restaurant = (
+        db.query(Restaurant)
+        .filter(Restaurant.id == restaurant_id)
+        .first()
+    )
 
     if not restaurant:
         raise HTTPException(
@@ -177,12 +257,13 @@ def preview_order(db: Session, user):
             detail="Restaurant is currently closed"
         )
 
-    # 6. Calculate total using database prices
+    # 7. Calculate price from database
     preview_items = []
     total_amount = Decimal("0.00")
 
     for item in cart.items:
         dish = item.dish
+
         unit_price = Decimal(str(dish.price))
         subtotal = unit_price * item.quantity
 
@@ -196,13 +277,15 @@ def preview_order(db: Session, user):
             "subtotal": subtotal
         })
 
-    # 7. Generate confirmation ID
+    # 8. Generate confirmation ID
     confirmation_id = generate_confirmation_id()
 
-    # 8. Generate cart fingerprint
+    # 9. Generate cart fingerprint
     cart_fingerprint = generate_cart_fingerprint(cart.items)
 
-    expires_at = datetime.now(timezone.utc) + timedelta(minutes=5)
+    expires_at = (
+        datetime.now(timezone.utc) + timedelta(minutes=5)
+    )
 
     confirmation = OrderConfirmation(
         user_id=user.id,
@@ -222,7 +305,7 @@ def preview_order(db: Session, user):
         db.rollback()
         raise
 
-    # 9. Return preview
+    # 10. Return preview
     return {
         "restaurant_id": restaurant.id,
         "restaurant_name": restaurant.name,
@@ -234,43 +317,24 @@ def preview_order(db: Session, user):
     }
 
 
-def place_order(db: Session, user, confirmation_id: str):
+# =========================================
+# PLACE ORDER
+# =========================================
 
-    # 1. Find and lock the confirmation record
-    confirmation = (
-        db.query(OrderConfirmation)
-        .filter(
-            OrderConfirmation.confirmation_hash
-            == hash_confirmation_id(confirmation_id),
-            OrderConfirmation.user_id == user.id
-        )
-        .with_for_update()
-        .first()
+def place_order(
+    db: Session,
+    user: User,
+    confirmation_id: str
+):
+
+    # 1. Validate and lock confirmation
+    confirmation = get_confirmation_for_approval(
+        db=db,
+        user=user,
+        confirmation_id=confirmation_id
     )
 
-    if not confirmation:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid confirmation ID"
-        )
-
-    # 2. Check confirmation expiry
-    now = datetime.now(timezone.utc)
-
-    if confirmation.expires_at <= now:
-        raise HTTPException(
-            status_code=400,
-            detail="Confirmation ID has expired"
-        )
-
-    # 3. Prevent confirmation ID reuse
-    if confirmation.used_at is not None:
-        raise HTTPException(
-            status_code=400,
-            detail="Confirmation ID has already been used"
-        )
-
-    # 4. Get and lock the user's active cart
+    # 2. Get and lock active cart
     cart = (
         db.query(Cart)
         .filter(
@@ -288,27 +352,20 @@ def place_order(db: Session, user, confirmation_id: str):
             detail="Cart is unavailable or empty"
         )
 
-    # 5. Generate current cart fingerprint
+    # 3. Revalidate dietary and allergen restrictions
+    # This catches preference changes after preview.
+    validate_cart_for_checkout(cart, user)
+
+    # 4. Verify cart fingerprint
     current_fingerprint = generate_cart_fingerprint(cart.items)
 
-    # DEBUG OUTPUT
-    print("\n========== CART FINGERPRINT DEBUG ==========")
-    print("Preview fingerprint:", confirmation.cart_fingerprint)
-    print("Current fingerprint:", current_fingerprint)
-    print(
-        "Fingerprint match:",
-        current_fingerprint == confirmation.cart_fingerprint
-    )
-    print("============================================\n")
-    # 6. Validate cart has not changed since preview
     if current_fingerprint != confirmation.cart_fingerprint:
         raise HTTPException(
             status_code=400,
             detail="Cart has changed. Please preview your order again"
         )
 
-
-    # 6. Check restaurant availability
+    # 5. Validate restaurant
     restaurant = (
         db.query(Restaurant)
         .filter(
@@ -323,7 +380,7 @@ def place_order(db: Session, user, confirmation_id: str):
             detail="Restaurant is currently closed"
         )
 
-    # 7. Recalculate current cart total
+    # 6. Recalculate current price from database
     current_total = Decimal("0.00")
 
     for item in cart.items:
@@ -337,15 +394,14 @@ def place_order(db: Session, user, confirmation_id: str):
             detail="Dish prices changed. Please preview your order again"
         )
 
-
-    # 8. Enforce database-recorded user approval
+    # 7. Verify first approval
     if not confirmation.user_approved:
         raise HTTPException(
             status_code=403,
             detail="User approval is required before placing this order."
         )
 
-    # 9. Enforce second approval for orders above ₹2,000
+    # 8. Verify second approval above ₹2000
     if (
         confirmation.total_amount > Decimal("2000.00")
         and not confirmation.high_value_approved
@@ -355,8 +411,7 @@ def place_order(db: Session, user, confirmation_id: str):
             detail="Additional approval is required for this high-value order."
         )
 
-
-    # 10. Create order
+    # 9. Create order
     order = Order(
         user_id=user.id,
         restaurant_id=restaurant.id,
@@ -368,7 +423,7 @@ def place_order(db: Session, user, confirmation_id: str):
     db.add(order)
     db.flush()
 
-    # 11. Save order item snapshots
+    # 10. Save order item snapshots
     for item in cart.items:
         order_item = OrderItem(
             order_id=order.id,
@@ -380,11 +435,11 @@ def place_order(db: Session, user, confirmation_id: str):
 
         db.add(order_item)
 
-    # 12. Consume confirmation and close cart
-    confirmation.used_at = now
+    # 11. Consume confirmation and close cart
+    confirmation.used_at = datetime.now(timezone.utc)
     cart.status = "checked_out"
 
-    # 13. Commit transaction
+    # 12. Commit transaction
     try:
         db.commit()
         db.refresh(order)
@@ -396,11 +451,16 @@ def place_order(db: Session, user, confirmation_id: str):
     return order
 
 
+# =========================================
+# TRACK ORDER
+# =========================================
+
 def track_order(
     db: Session,
     user: User,
     order_id: UUID
 ):
+
     order = (
         db.query(Order)
         .filter(
@@ -419,11 +479,16 @@ def track_order(
     return order
 
 
+# =========================================
+# CANCEL ORDER
+# =========================================
+
 def cancel_order(
     db: Session,
     user: User,
     order_id: UUID
 ):
+
     order = (
         db.query(Order)
         .filter(
@@ -460,11 +525,16 @@ def cancel_order(
     return order
 
 
+# =========================================
+# ADVANCE ORDER STATUS
+# =========================================
+
 def advance_order_status(
     db: Session,
     user: User,
     order_id: UUID
 ):
+
     order = (
         db.query(Order)
         .filter(

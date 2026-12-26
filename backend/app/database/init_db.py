@@ -1,6 +1,9 @@
+
 from app.database.base import Base
-from app.models import Restaurant, Dish
 from app.database.session import engine
+
+# Import all models so SQLAlchemy registers their tables.
+from app import models
 
 
 def create_tables():
@@ -10,3 +13,5 @@ def create_tables():
 
 if __name__ == "__main__":
     create_tables()
+
+

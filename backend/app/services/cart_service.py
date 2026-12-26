@@ -1,4 +1,5 @@
 
+import re
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
@@ -23,32 +24,81 @@ def normalize_value(value):
     return " ".join(value.strip().lower().split())
 
 
+def normalize_allergen_name(value):
+    """
+    Normalize allergen names into a canonical form.
 
-ALLERGEN_ALIASES = {
-    "peanuts": "peanut",
-    "peanut": "peanut",
-    "milk": "dairy",
-    "dairy": "dairy",
-    "tree nuts": "tree_nut",
-    "tree-nut": "tree_nut",
-    "tree_nuts": "tree_nut",
-}
+    Examples:
+    tree nut, tree nuts, tree_nut, tree-nut -> tree_nut
+    peanuts, peanut -> peanut
+    """
+
+    if not isinstance(value, str):
+        return ""
+
+    allergen = value.strip().lower()
+    allergen = re.sub(r"[\s-]+", "_", allergen)
+    allergen = re.sub(r"_+", "_", allergen)
+    allergen = allergen.strip("_")
+
+    aliases = {
+        "peanuts": "peanut",
+        "peanut": "peanut",
+        "groundnut": "peanut",
+        "groundnuts": "peanut",
+
+        "milk": "dairy",
+        "dairy": "dairy",
+        "milk_products": "dairy",
+
+        "tree_nut": "tree_nut",
+        "tree_nuts": "tree_nut",
+        "treenut": "tree_nut",
+        "treenuts": "tree_nut",
+
+        "nuts": "tree_nut",
+
+        "gluten": "gluten",
+        "wheat": "gluten",
+
+        "soy": "soy",
+        "soya": "soy",
+        "soybean": "soy",
+        "soybeans": "soy",
+
+        "shellfish": "shellfish",
+        "crustaceans": "shellfish",
+
+        "egg": "egg",
+        "eggs": "egg",
+
+        "sesame": "sesame",
+        "sesame_seeds": "sesame",
+    }
+
+    return aliases.get(allergen, allergen)
 
 
 def normalize_allergens(values):
+    """Return a set of canonical allergen names."""
+
     normalized = set()
 
+    if isinstance(values, str):
+        values = [values]
+
     for value in values or []:
-        allergen = value.strip().lower()
-        allergen = ALLERGEN_ALIASES.get(
-            allergen, allergen
-        )
-        normalized.add(allergen)
+        allergen = normalize_allergen_name(value)
+
+        if allergen:
+            normalized.add(allergen)
 
     return normalized
 
 
 def validate_dish_for_user(dish: Dish, user: User):
+    """Validate dietary restrictions and allergens."""
+
     profile = user.profile
 
     if not profile:
@@ -65,7 +115,7 @@ def validate_dish_for_user(dish: Dish, user: User):
         "veg",
         "jain",
         "eggetarian",
-        "nonveg"
+        "nonveg",
     }
 
     allowed_dish_types = {
@@ -121,7 +171,10 @@ def validate_dish_for_user(dish: Dish, user: User):
     if matching_allergens:
         raise HTTPException(
             status_code=400,
-            detail="Dish contains your restricted allergen(s)",
+            detail=(
+                "Dish contains your restricted allergen(s): "
+                + ", ".join(sorted(matching_allergens))
+            ),
         )
 
 
@@ -172,7 +225,6 @@ def add_item_to_cart(
             detail="Dish not found",
         )
 
-    # Validate before modifying the cart
     validate_dish_for_user(dish, user)
 
     try:
@@ -218,7 +270,6 @@ def change_item_quantity(
             detail="Cart item not found",
         )
 
-    # Revalidate before changing quantity
     validate_dish_for_user(item.dish, user)
 
     try:
@@ -262,7 +313,6 @@ def delete_item_from_cart(
         raise
 
     return get_active_cart(db, user.id)
-
 
 
 def clear_cart(db: Session, user: User):

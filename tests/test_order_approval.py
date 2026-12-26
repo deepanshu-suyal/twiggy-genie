@@ -23,8 +23,9 @@ def make_state(
         "pending_order_total": total,
         "pending_order_expiry": expiry,
         "awaiting_confirmation": awaiting_confirmation,
-        "awaiting_high_value_confirmation":
-            awaiting_high_value_confirmation,
+        "awaiting_high_value_confirmation": (
+            awaiting_high_value_confirmation
+        ),
         "user_approved": False,
         "high_value_approved": False,
         "placed_order_id": None,
@@ -119,9 +120,12 @@ async def test_exact_amount_approval_allows_application_to_place_order(
     assert calls[0][1]["stage"] == "high_value"
     assert calls[0][1]["approved_amount"] == 2499.0
 
+    # Approval is recorded separately by the backend.
+    # Only confirmation_id is sent to place_order.
     assert calls[1][0] == "place_order"
-    assert calls[1][1]["user_approved"] is True
-    assert calls[1][1]["high_value_approved"] is True
+    assert calls[1][1] == {
+        "confirmation_id": "TEST-CONFIRMATION-ID"
+    }
 
     assert result["placed_order_id"] == "TEST-ORDER-123"
     assert result["awaiting_confirmation"] is False
@@ -160,8 +164,9 @@ async def test_low_value_order_needs_only_one_approval(
     assert calls[0][1]["stage"] == "first"
 
     assert calls[1][0] == "place_order"
-    assert calls[1][1]["user_approved"] is True
-    assert calls[1][1]["high_value_approved"] is False
+    assert calls[1][1] == {
+        "confirmation_id": "TEST-CONFIRMATION-ID"
+    }
 
     assert result["placed_order_id"] == "TEST-LOW-ORDER"
 

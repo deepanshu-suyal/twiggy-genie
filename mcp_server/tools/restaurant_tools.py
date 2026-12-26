@@ -7,7 +7,10 @@ from sqlalchemy.orm import Session
 from mcp.server.mcpserver import Context
 
 from app.database.session import engine
-from app.services.restaurant_service import search_restaurants, get_restaurant_menu
+from app.services.restaurant_service import (
+    search_restaurants as search_restaurants_service,
+    get_restaurant_menu
+)
 from mcp_server.auth import get_authenticated_user
 
 logger = logging.getLogger(__name__)
@@ -16,10 +19,10 @@ logger = logging.getLogger(__name__)
 def register_restaurant_tools(mcp):
 
     @mcp.tool()
-    def search_restaurants_tool(
-        ctx: Context,
-        cuisine: str | None = None
-    ) -> str:
+    def search_restaurants(
+    ctx: Context,
+    cuisine: str | None = None
+) -> str:
         """
         Search restaurants in the authenticated user's saved city.
         The city is obtained from the user's profile, not from model input.
@@ -44,7 +47,7 @@ def register_restaurant_tools(mcp):
 
                 city = user.profile.city
 
-                restaurants = search_restaurants(
+                restaurants = search_restaurants_service(
                     db=db,
                     city=city,
                     cuisine=cuisine
@@ -142,15 +145,29 @@ def register_restaurant_tools(mcp):
 
 
 
-
     @mcp.tool()
-    def get_menu(restaurant_id: str) -> str:
+    def get_menu(ctx: Context, restaurant_id: str) -> str:
         """
-        Get the complete menu of a restaurant using its ID.
+        Get a restaurant's complete menu.
+        Requires authentication.
         """
+
+        authorization = (ctx.headers or {}).get("authorization")
 
         try:
             with Session(engine) as db:
+
+                # Verify authenticated user
+                user = get_authenticated_user(
+                    db=db,
+                    authorization=authorization
+                )
+
+                if not user:
+                    return json.dumps({
+                        "success": False,
+                        "error": "Authentication required."
+                    })
 
                 restaurant, dishes = get_restaurant_menu(
                     db=db,
@@ -160,7 +177,7 @@ def register_restaurant_tools(mcp):
                 if not restaurant:
                     return json.dumps({
                         "success": False,
-                        "error": "Restaurant not found"
+                        "error": "Restaurant not found."
                     })
 
                 result = {
@@ -186,7 +203,7 @@ def register_restaurant_tools(mcp):
                             "veg_type": dish.veg_type,
                             "jain_friendly": dish.jain_friendly,
                             "spice_level": dish.spice_level,
-                            "allergens": dish.allergens,
+                            "allergens": dish.allergens or [],
                             "price": float(dish.price),
                             "prep_minutes": dish.prep_minutes,
                             "rating": (
@@ -200,6 +217,12 @@ def register_restaurant_tools(mcp):
                 }
 
                 return json.dumps(result, ensure_ascii=False)
+
+        except HTTPException as exc:
+            return json.dumps({
+                "success": False,
+                "error": str(exc.detail)
+            }, ensure_ascii=False)
 
         except Exception:
             logger.exception("Menu retrieval failed")

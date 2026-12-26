@@ -57,6 +57,15 @@ function App() {
     () => sessionStorage.getItem("twiggy_token") || ""
   );
   const [authLoading, setAuthLoading] = useState(true);
+  const [authMode, setAuthMode] = useState("login");
+  const [authEmail, setAuthEmail] = useState("");
+  const [authPassword, setAuthPassword] = useState("");
+  const [authDiet, setAuthDiet] = useState("veg");
+  const [authAllergens, setAuthAllergens] = useState("");
+  const [authCity, setAuthCity] = useState("Bengaluru");
+  const [authBudget, setAuthBudget] = useState("1000");
+  const [authError, setAuthError] = useState("");
+  const [authSubmitting, setAuthSubmitting] = useState(false);
 
   // Restaurants
   const [restaurants, setRestaurants] = useState([]);
@@ -82,8 +91,6 @@ function App() {
   const [ordersLoading, setOrdersLoading] = useState(false);
   const [ordersError, setOrdersError] = useState("");
   const [selectedOrder, setSelectedOrder] = useState(null);
-  const [selectedOrderLoading, setSelectedOrderLoading] = useState(false);
-  const [selectedOrderError, setSelectedOrderError] = useState("");
 
   // Account settings and profile
   const [profile, setProfile] = useState(null);
@@ -92,13 +99,6 @@ function App() {
   const [profileMessage, setProfileMessage] = useState("");
   const [addressDraft, setAddressDraft] = useState("");
   const [savingAddress, setSavingAddress] = useState(false);
-  const [preferencesDraft, setPreferencesDraft] = useState({
-    city: "Bengaluru",
-    diet: "veg",
-    allergens: "",
-    default_budget: "1000",
-  });
-  const [savingPreferences, setSavingPreferences] = useState(false);
 
   // Chat
   const [message, setMessage] = useState("");
@@ -121,58 +121,12 @@ function App() {
     },
   ]);
 
-  // Create or restore test authentication
+  // Restore an existing customer session. Evaluation users are created only
+  // through the dedicated backend evaluation endpoint, never by the UI.
   useEffect(() => {
-    let cancelled = false;
-
-    async function initializeAuth() {
-      try {
-        let token = sessionStorage.getItem("twiggy_token");
-
-        if (!token) {
-          const response = await fetch(`${API_URL}/api/eval/token`, {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({
-              diet: "veg",
-              allergens: [],
-              city: "Bengaluru",
-              budget: 1000,
-            }),
-          });
-
-          if (!response.ok) {
-            throw new Error("Authentication failed");
-          }
-
-          const data = await response.json();
-          token = data.token;
-
-          sessionStorage.setItem("twiggy_token", token);
-        }
-
-        if (!cancelled) {
-          setApiToken(token);
-        }
-      } catch (error) {
-        console.error("Authentication error:", error);
-        if (!cancelled) {
-          setCartError("Authentication failed. Please refresh the page.");
-        }
-      } finally {
-        if (!cancelled) {
-          setAuthLoading(false);
-        }
-      }
-    }
-
-    initializeAuth();
-
-    return () => {
-      cancelled = true;
-    };
+    const token = sessionStorage.getItem("twiggy_token");
+    if (token) setApiToken(token);
+    setAuthLoading(false);
   }, []);
 
   // Fetch restaurants
@@ -316,13 +270,6 @@ function App() {
 
       setProfile(data);
       setAddressDraft(data.address || "");
-      setPreferencesDraft({
-        city: data.city || "Bengaluru",
-        diet: data.diet || "veg",
-        allergens: Array.isArray(data.allergens) ? data.allergens.join(", ") : "",
-        default_budget: String(data.default_budget ?? "1000"),
-      });
-      setSelectedCity(data.city || "Bengaluru");
     } catch (error) {
       console.error("Profile error:", error);
       setProfileError(error.message);
@@ -366,98 +313,86 @@ function App() {
     }
   }
 
-  async function savePreferences(event) {
+  async function clearDemoSession() {
+    const confirmed = window.confirm("Are you sure you want to log out?");
+    if (!confirmed) return;
+
+    try {
+      if (apiToken) {
+        await fetch(`${API_URL}/api/auth/logout`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${apiToken}` },
+        });
+      }
+    } catch (error) {
+      console.error("Logout request failed:", error);
+    } finally {
+      sessionStorage.removeItem("twiggy_token");
+      sessionStorage.removeItem("twiggy_conversation_id");
+      setApiToken("");
+      setCart([]);
+      setOrders([]);
+      setProfile(null);
+      setProfileMessage("");
+      setActivePage("assistant");
+    }
+  }
+
+  async function handleAuthentication(event) {
     event.preventDefault();
+    setAuthError("");
 
-    const budget = Number(preferencesDraft.default_budget);
-    const allergens = preferencesDraft.allergens
-      .split(",")
-      .map((item) => item.trim().toLowerCase())
-      .filter(Boolean);
+    const email = authEmail.trim().toLowerCase();
+    if (!email || !authPassword) {
+      setAuthError("Please enter your email and password.");
+      return;
+    }
 
-    if (!Number.isFinite(budget) || budget <= 0) {
-      setProfileError("Please enter a valid budget greater than zero.");
+    const isRegister = authMode === "register";
+    const endpoint = isRegister ? "/api/auth/register" : "/api/auth/login";
+    const payload = isRegister
+      ? {
+          email,
+          password: authPassword,
+          diet: authDiet,
+          allergens: authAllergens.split(",").map((item) => item.trim()).filter(Boolean),
+          city: authCity,
+          budget: Number(authBudget),
+        }
+      : { email, password: authPassword };
+
+    if (isRegister && (!Number.isFinite(payload.budget) || payload.budget <= 0)) {
+      setAuthError("Please enter a valid budget greater than zero.");
       return;
     }
 
     try {
-      setSavingPreferences(true);
-      setProfileError("");
-      setProfileMessage("");
-
-      const response = await fetch(`${API_URL}/api/auth/me/preferences`, {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${apiToken}`,
-        },
-        body: JSON.stringify({
-          city: preferencesDraft.city,
-          diet: preferencesDraft.diet,
-          allergens,
-          default_budget: budget,
-        }),
-      });
-
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        const detail = Array.isArray(data.detail)
-          ? data.detail.map((item) => item.msg).join(", ")
-          : data.detail;
-        throw new Error(detail || "Unable to update food preferences.");
-      }
-
-      setProfile(data);
-      setSelectedCity(data.city || preferencesDraft.city);
-      setPreferencesDraft({
-        city: data.city || preferencesDraft.city,
-        diet: data.diet || preferencesDraft.diet,
-        allergens: Array.isArray(data.allergens) ? data.allergens.join(", ") : "",
-        default_budget: String(data.default_budget ?? budget),
-      });
-      setProfileMessage("Food preferences updated successfully.");
-    } catch (error) {
-      setProfileError(error.message);
-    } finally {
-      setSavingPreferences(false);
-    }
-  }
-
-  function clearDemoSession() {
-    const confirmed = window.confirm(
-      "Clear this demo session from this browser tab? Refreshing the demo will automatically create a new evaluation user."
-    );
-    if (!confirmed) return;
-
-    sessionStorage.removeItem("twiggy_token");
-    sessionStorage.removeItem("twiggy_conversation_id");
-    setApiToken("");
-    setCart([]);
-    setOrders([]);
-    setProfile(null);
-    setProfileMessage("");
-    setActivePage("settings");
-  }
-
-  async function refreshSelectedOrder(orderId = selectedOrder?.id) {
-    if (!orderId || !apiToken) return;
-
-    try {
-      setSelectedOrderLoading(true);
-      setSelectedOrderError("");
-      const response = await fetch(`${API_URL}/orders/${orderId}`, {
-        headers: { Authorization: `Bearer ${apiToken}` },
+      setAuthSubmitting(true);
+      const response = await fetch(`${API_URL}${endpoint}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(data.detail || "Unable to refresh order tracking.");
+        const detail = data.detail;
+        const message = Array.isArray(detail)
+          ? detail.map((item) => item.msg || "Invalid input").join("; ")
+          : (typeof detail === "string" ? detail : "Authentication failed. Please check your details.");
+        throw new Error(message);
       }
-      setSelectedOrder(data);
-      await loadOrders();
+      if (!data.access_token) throw new Error("The server did not return an access token.");
+
+      sessionStorage.setItem("twiggy_token", data.access_token);
+      setApiToken(data.access_token);
+      setSelectedCity(isRegister ? authCity : selectedCity);
+      setAuthPassword("");
+      setAuthError("");
     } catch (error) {
-      setSelectedOrderError(error.message);
+      console.error("Authentication error:", error);
+      setAuthError(error.message || "Unable to connect to the authentication service.");
     } finally {
-      setSelectedOrderLoading(false);
+      setAuthSubmitting(false);
     }
   }
 
@@ -679,6 +614,46 @@ function App() {
     0
   );
 
+  if (authLoading) {
+    return (
+      <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "#10131b", color: "#fff", fontFamily: "inherit" }}>
+        <p>Loading Twiggy Genie...</p>
+      </div>
+    );
+  }
+
+  if (!apiToken) {
+    const fieldStyle = { width: "100%", boxSizing: "border-box", padding: "12px 13px", borderRadius: "9px", border: "1px solid #41495a", background: "#11151e", color: "#fff", font: "inherit", outline: "none" };
+    const labelStyle = { display: "grid", gap: "7px", color: "#d8dbe3", fontSize: "13px", fontWeight: 600 };
+    return (
+      <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: "24px", boxSizing: "border-box", background: "radial-gradient(circle at top, #252b38 0%, #10131b 55%)", color: "#fff", fontFamily: "inherit" }}>
+        <div style={{ width: "min(440px, 100%)", background: "#191d27", border: "1px solid #343a49", borderRadius: "18px", padding: "30px", boxSizing: "border-box", boxShadow: "0 24px 70px rgba(0,0,0,.35)" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "25px" }}>
+            <div style={{ width: "46px", height: "46px", display: "grid", placeItems: "center", borderRadius: "13px", background: "#efa94d", color: "#171717" }}><UtensilsCrossed size={24} /></div>
+            <div><h1 style={{ margin: 0, fontSize: "25px" }}>Twiggy<span style={{ color: "#efa94d" }}>Genie</span></h1><p style={{ margin: "4px 0 0", color: "#a5a9b6", fontSize: "10px", letterSpacing: "1.5px" }}>YOUR AI FOOD COMPANION</p></div>
+          </div>
+          <h2 style={{ margin: "0 0 7px", fontSize: "23px" }}>{authMode === "login" ? "Welcome back" : "Create your account"}</h2>
+          <p style={{ margin: "0 0 22px", color: "#a5a9b6", fontSize: "13px" }}>{authMode === "login" ? "Sign in to continue ordering with Genie." : "Set up your profile to get food recommendations."}</p>
+          <form onSubmit={handleAuthentication} style={{ display: "grid", gap: "15px" }}>
+            <label style={labelStyle}>Email address<input type="email" autoComplete="email" required value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} placeholder="you@example.com" style={fieldStyle} /></label>
+            <label style={labelStyle}>Password<input type="password" autoComplete={authMode === "login" ? "current-password" : "new-password"} minLength={8} maxLength={128} required value={authPassword} onChange={(event) => setAuthPassword(event.target.value)} placeholder="At least 8 characters" style={fieldStyle} /></label>
+            {authMode === "register" && <>
+              <label style={labelStyle}>Dietary preference<select value={authDiet} onChange={(event) => setAuthDiet(event.target.value)} style={fieldStyle}><option value="veg">Vegetarian</option><option value="jain">Jain</option><option value="eggetarian">Eggetarian</option><option value="nonveg">Non-vegetarian</option></select></label>
+              <label style={labelStyle}>Allergens <span style={{ color: "#858c9b", fontWeight: 400 }}>(comma separated, optional)</span><input value={authAllergens} onChange={(event) => setAuthAllergens(event.target.value)} placeholder="peanut, dairy, soy" style={fieldStyle} /></label>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+                <label style={labelStyle}>City<select value={authCity} onChange={(event) => setAuthCity(event.target.value)} style={fieldStyle}>{CITIES.map((city) => <option key={city} value={city}>{city}</option>)}</select></label>
+                <label style={labelStyle}>Budget (₹)<input type="number" min="1" max="100000" step="1" required value={authBudget} onChange={(event) => setAuthBudget(event.target.value)} style={fieldStyle} /></label>
+              </div>
+            </>}
+            {authError && <p role="alert" style={{ margin: 0, padding: "11px", borderRadius: "8px", background: "#3a2026", color: "#ff9ba4", fontSize: "13px" }}>{authError}</p>}
+            <button type="submit" disabled={authSubmitting} style={{ marginTop: "5px", padding: "13px", border: 0, borderRadius: "9px", background: "#efa94d", color: "#171717", fontWeight: 800, fontSize: "14px", cursor: authSubmitting ? "wait" : "pointer", opacity: authSubmitting ? .65 : 1 }}>{authSubmitting ? "Please wait..." : authMode === "login" ? "Sign in" : "Create account"}</button>
+          </form>
+          <p style={{ textAlign: "center", color: "#a5a9b6", fontSize: "13px", margin: "20px 0 0" }}>{authMode === "login" ? "New to Twiggy Genie?" : "Already have an account?"} <button type="button" onClick={() => { setAuthMode(authMode === "login" ? "register" : "login"); setAuthError(""); }} style={{ border: 0, background: "none", color: "#efa94d", font: "inherit", fontWeight: 700, cursor: "pointer" }}>{authMode === "login" ? "Create account" : "Sign in"}</button></p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="app-shell">
       <aside className="sidebar">
@@ -807,84 +782,21 @@ function App() {
                 <section style={{ background: "#191d27", border: "1px solid #343a49", borderRadius: "14px", padding: "22px" }}>
                   <h3 style={{ marginTop: 0 }}>Food preferences</h3>
                   {profile ? (
-                    <form onSubmit={savePreferences} style={{ display: "grid", gap: "14px" }}>
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "14px" }}>
-                        <label style={{ display: "grid", gap: "7px", fontSize: "13px" }}>
-                          City
-                          <select
-                            value={preferencesDraft.city}
-                            onChange={(event) => setPreferencesDraft((previous) => ({ ...previous, city: event.target.value }))}
-                            style={{ padding: "11px", borderRadius: "8px", border: "1px solid #42495a", background: "#11151e", color: "#fff", font: "inherit" }}
-                          >
-                            {CITIES.map((city) => <option key={city} value={city}>{city}</option>)}
-                          </select>
-                        </label>
-                        <label style={{ display: "grid", gap: "7px", fontSize: "13px" }}>
-                          Dietary preference
-                          <select
-                            value={preferencesDraft.diet}
-                            onChange={(event) => setPreferencesDraft((previous) => ({ ...previous, diet: event.target.value }))}
-                            style={{ padding: "11px", borderRadius: "8px", border: "1px solid #42495a", background: "#11151e", color: "#fff", font: "inherit" }}
-                          >
-                            <option value="veg">Vegetarian</option>
-                            <option value="jain">Jain</option>
-                            <option value="eggetarian">Eggetarian</option>
-                            <option value="nonveg">Non-vegetarian</option>
-                          </select>
-                        </label>
-                        <label style={{ display: "grid", gap: "7px", fontSize: "13px" }}>
-                          Default budget (₹)
-                          <input
-                            type="number"
-                            min="1"
-                            max="100000"
-                            step="1"
-                            value={preferencesDraft.default_budget}
-                            onChange={(event) => setPreferencesDraft((previous) => ({ ...previous, default_budget: event.target.value }))}
-                            style={{ padding: "11px", borderRadius: "8px", border: "1px solid #42495a", background: "#11151e", color: "#fff", font: "inherit" }}
-                          />
-                        </label>
-                      </div>
-
-                      <label style={{ display: "grid", gap: "7px", fontSize: "13px" }}>
-                        Allergens
-                        <input
-                          type="text"
-                          value={preferencesDraft.allergens}
-                          onChange={(event) => setPreferencesDraft((previous) => ({ ...previous, allergens: event.target.value }))}
-                          placeholder="Example: peanut, dairy, soy"
-                          style={{ padding: "11px", borderRadius: "8px", border: "1px solid #42495a", background: "#11151e", color: "#fff", font: "inherit" }}
-                        />
-                        <span style={{ color: "#a5a9b6", fontSize: "11px" }}>Separate allergens with commas. Leave blank if you have none.</span>
-                      </label>
-
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", color: "#a5a9b6", fontSize: "12px" }}>
-                        <span>Current profile:</span>
-                        <span>{profile.diet}</span>
-                        <span>·</span>
-                        <span>{profile.city}</span>
-                        <span>·</span>
-                        <span>₹{profile.default_budget}</span>
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={savingPreferences}
-                        style={{ justifySelf: "start", background: "#efa94d", color: "#171717", border: 0, borderRadius: "8px", padding: "10px 16px", fontWeight: 700, cursor: "pointer", opacity: savingPreferences ? 0.6 : 1 }}
-                      >
-                        {savingPreferences ? "Saving..." : "Save food preferences"}
-                      </button>
-                    </form>
-                  ) : (
-                    <p style={{ color: "#a5a9b6" }}>Profile preferences will appear here once your profile loads.</p>
-                  )}
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "14px" }}>
+                      <div><span style={{ color: "#a5a9b6", fontSize: "12px" }}>Diet</span><p style={{ margin: "5px 0 0" }}>{profile.diet || "Not set"}</p></div>
+                      <div><span style={{ color: "#a5a9b6", fontSize: "12px" }}>City</span><p style={{ margin: "5px 0 0" }}>{profile.city || "Not set"}</p></div>
+                      <div><span style={{ color: "#a5a9b6", fontSize: "12px" }}>Default budget</span><p style={{ margin: "5px 0 0" }}>{profile.default_budget != null ? `₹${profile.default_budget}` : "Not set"}</p></div>
+                      <div><span style={{ color: "#a5a9b6", fontSize: "12px" }}>Allergens</span><p style={{ margin: "5px 0 0" }}>{Array.isArray(profile.allergens) && profile.allergens.length ? profile.allergens.join(", ") : "None listed"}</p></div>
+                    </div>
+                  ) : <p style={{ color: "#a5a9b6" }}>Profile preferences will appear here once your profile loads.</p>}
+                  <p style={{ color: "#a5a9b6", fontSize: "12px", marginBottom: 0 }}>Food preferences are currently read-only here; updates require a dedicated backend endpoint.</p>
                 </section>
 
                 <section style={{ background: "#191d27", border: "1px solid #343a49", borderRadius: "14px", padding: "22px" }}>
                   <h3 style={{ marginTop: 0 }}>Security & session</h3>
                   <p style={{ color: "#a5a9b6" }}>Authentication: {apiToken ? "Active · Bearer token" : "No active session"}</p>
-                  <p style={{ color: "#a5a9b6", fontSize: "12px" }}>This contest demo automatically creates an evaluation user when the page is refreshed without a token. Clearing the session removes the current browser-tab token.</p>
-                  <button onClick={clearDemoSession} style={{ background: "transparent", color: "#ff7777", border: "1px solid #ff7777", borderRadius: "8px", padding: "10px 16px", cursor: "pointer" }}>Clear demo session</button>
+                  <p style={{ color: "#a5a9b6", fontSize: "12px" }}>Your account is authenticated with a bearer token. Log out to end this browser session.</p>
+                  <button onClick={clearDemoSession} style={{ background: "transparent", color: "#ff7777", border: "1px solid #ff7777", borderRadius: "8px", padding: "10px 16px", cursor: "pointer" }}>Log out</button>
                 </section>
               </div>
             )}
@@ -1235,7 +1147,7 @@ function App() {
                         <p style={{ fontSize: "12px", color: "#a5a9b6" }}>{order.created_at ? new Date(order.created_at).toLocaleString() : ""}</p>
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: "14px" }}>
                           <strong style={{ color: "#efa94d" }}>₹{Number(order.total_amount).toFixed(2)}</strong>
-                          <button onClick={() => { setSelectedOrder(order); setSelectedOrderError(""); }} style={{ padding: "8px 12px", borderRadius: "7px", border: "1px solid #efa94d", background: "transparent", color: "#efa94d", cursor: "pointer" }}>Track order</button>
+                          <button onClick={() => setSelectedOrder(order)} style={{ padding: "8px 12px", borderRadius: "7px", border: "1px solid #efa94d", background: "transparent", color: "#efa94d", cursor: "pointer" }}>View details</button>
                         </div>
                         {activePage === "orders" && ["PLACED", "ACCEPTED"].includes(order.status) && (
                           <button onClick={() => cancelMyOrder(order.id)} style={{ width: "100%", marginTop: "12px", padding: "10px", borderRadius: "8px", border: "1px solid #ff7777", background: "transparent", color: "#ff7777", cursor: "pointer" }}>Cancel order</button>
@@ -1254,45 +1166,12 @@ function App() {
       {selectedOrder && (
         <div onClick={() => setSelectedOrder(null)} style={{ position: "fixed", inset: 0, zIndex: 1100, background: "rgba(0,0,0,0.75)", display: "flex", justifyContent: "center", alignItems: "center", padding: "20px" }}>
           <div onClick={e => e.stopPropagation()} style={{ background: "#1c202b", color: "#fff", width: "min(500px, 100%)", padding: "24px", borderRadius: "14px", border: "1px solid #343a49" }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px" }}>
-              <div>
-                <h2 style={{ marginBottom: "4px" }}>Order Tracking</h2>
-                <span style={{ color: "#a5a9b6", fontSize: "12px" }}>Live order status from Twiggy Genie</span>
-              </div>
-              <button className="icon-button" onClick={() => setSelectedOrder(null)} aria-label="Close order tracking"><X size={19} /></button>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <h2>Order Details</h2>
+              <button className="icon-button" onClick={() => setSelectedOrder(null)}><X size={19} /></button>
             </div>
             <p style={{ overflowWrap: "anywhere", color: "#a5a9b6", fontSize: "12px" }}>Order ID: {selectedOrder.id}</p>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", background: "#252b38", borderRadius: "10px", padding: "12px" }}>
-              <strong>Status: {selectedOrder.status.replaceAll("_", " ")}</strong>
-              <button onClick={() => refreshSelectedOrder(selectedOrder.id)} disabled={selectedOrderLoading} style={{ border: "1px solid #efa94d", borderRadius: "7px", background: "transparent", color: "#efa94d", padding: "7px 10px", cursor: "pointer", opacity: selectedOrderLoading ? 0.6 : 1 }}>{selectedOrderLoading ? "Refreshing..." : "Refresh status"}</button>
-            </div>
-            {selectedOrderError && <p style={{ color: "#ff7777", fontSize: "13px" }}>{selectedOrderError}</p>}
-            {(() => {
-              const steps = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
-              const currentIndex = steps.indexOf(selectedOrder.status);
-              const cancelled = selectedOrder.status === "CANCELLED";
-              return (
-                <div style={{ margin: "18px 0", padding: "14px", background: "#191d27", borderRadius: "10px" }}>
-                  <strong style={{ display: "block", marginBottom: "14px" }}>Order progress</strong>
-                  {cancelled ? (
-                    <p style={{ color: "#ff7777", margin: 0 }}>This order has been cancelled.</p>
-                  ) : (
-                    <div style={{ display: "grid", gap: "11px" }}>
-                      {steps.map((step, index) => {
-                        const complete = currentIndex >= index;
-                        return (
-                          <div key={step} style={{ display: "flex", alignItems: "center", gap: "10px", color: complete ? "#64d69a" : "#777f90", fontSize: "13px" }}>
-                            <span style={{ width: "19px", height: "19px", borderRadius: "50%", display: "grid", placeItems: "center", background: complete ? "#245b43" : "#303645", color: complete ? "#9af0c0" : "#9aa1b0", fontSize: "11px", flexShrink: 0 }}>{complete ? "✓" : index + 1}</span>
-                            <span>{step.replaceAll("_", " ")}</span>
-                            {index === currentIndex && <span style={{ marginLeft: "auto", color: "#efa94d", fontSize: "11px" }}>CURRENT</span>}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
+            <p>Status: {selectedOrder.status.replaceAll("_", " ")}</p>
             <p>Delivery address: {selectedOrder.delivery_address}</p>
             <hr style={{ borderColor: "#343a49" }} />
             {(selectedOrder.items || []).map(item => (
@@ -1470,4 +1349,3 @@ function App() {
 }
 
 export default App;
-
