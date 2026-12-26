@@ -32,6 +32,18 @@ router = APIRouter(
     tags=["Authentication"]
 )
 
+def build_profile_response(current_user: User):
+    profile = current_user.profile
+
+    return {
+        "user_id": profile.user_id,
+        "email": current_user.email,
+        "address": profile.address,
+        "city": profile.city,
+        "diet": profile.diet,
+        "allergens": profile.allergens,
+        "default_budget": profile.default_budget,
+    }
 
 @router.post(
     "/register",
@@ -110,8 +122,17 @@ def get_my_profile(
             detail="User profile not found"
         )
 
-    return current_user.profile
+    profile = current_user.profile
 
+    return {
+        "user_id": profile.user_id,
+        "email": current_user.email,
+        "address": profile.address,
+        "city": profile.city,
+        "diet": profile.diet,
+        "allergens": profile.allergens,
+        "default_budget": profile.default_budget,
+    }
 
 @router.patch("/me/address", response_model=UserProfileResponse)
 def update_delivery_address(
@@ -136,7 +157,7 @@ def update_delivery_address(
         db.rollback()
         raise
 
-    return profile
+    return build_profile_response(current_user)
 
 
 @router.patch("/me/preferences", response_model=UserProfileResponse)
@@ -165,4 +186,4 @@ def update_my_preferences(
         db.rollback()
         raise
 
-    return profile
+    return build_profile_response(current_user)

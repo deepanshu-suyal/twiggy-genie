@@ -12,6 +12,7 @@ from pydantic import (
 
 class UserProfileResponse(BaseModel):
     user_id: UUID
+    email: str | None = None
     address: str | None
     city: str
     diet: str

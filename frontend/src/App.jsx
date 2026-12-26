@@ -278,6 +278,15 @@ function App() {
     }
   }
 
+  // Keep the sidebar identity in sync with the authenticated account.
+  useEffect(() => {
+    if (apiToken) {
+      loadProfile(apiToken);
+    } else {
+      setProfile(null);
+    }
+  }, [apiToken]);
+
   async function saveDeliveryAddress(event) {
     event.preventDefault();
     const address = addressDraft.trim();
@@ -614,6 +623,18 @@ function App() {
     0
   );
 
+  const profileEmail = profile?.email || "";
+  const profileName =
+    profile?.name ||
+    profile?.full_name ||
+    (profileEmail
+      ? profileEmail
+          .split("@")[0]
+          .replace(/[._-]+/g, " ")
+          .replace(/\b\w/g, (character) => character.toUpperCase())
+      : "Account");
+  const profileInitial = profileName.trim().charAt(0).toUpperCase() || "A";
+
   if (authLoading) {
     return (
       <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "#10131b", color: "#fff", fontFamily: "inherit" }}>
@@ -712,14 +733,29 @@ function App() {
         </div>
 
         <div className="sidebar-bottom">
-          <div className="user-card">
-            <div className="avatar">D</div>
+          <button
+            type="button"
+            className="user-card"
+            onClick={() => {
+              setActivePage("settings");
+              loadProfile();
+            }}
+            title="Open account settings"
+            style={{
+              width: "100%",
+              textAlign: "left",
+              color: "inherit",
+              font: "inherit",
+              cursor: "pointer",
+            }}
+          >
+            <div className="avatar">{profileInitial}</div>
             <div className="user-info">
-              <strong>Deepanshu</strong>
-              <span>Food explorer</span>
+              <strong>{profileName}</strong>
+              <span>{profileEmail || "Food explorer"}</span>
             </div>
             <Settings size={17} className="muted-icon" />
-          </div>
+          </button>
         </div>
       </aside>
 
