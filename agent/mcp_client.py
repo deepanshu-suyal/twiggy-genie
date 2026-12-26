@@ -127,7 +127,7 @@ class TwiggyMCPClient:
                 arguments
             )
 
-            if getattr(result, "isError", False):
+            if result.is_error:
                 logger.error("MCP tool returned an error: %s", tool_name)
 
             return result

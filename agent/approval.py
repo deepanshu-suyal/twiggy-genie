@@ -45,6 +45,10 @@ def is_explicit_rejection(message: str) -> bool:
 def is_high_value_approval(message: str, total: float) -> bool:
     normalized = normalize_message(message)
 
+    # Normalize rupee symbol to the accepted "rs" format
+    normalized = normalized.replace("\u20b9", "rs ")
+    normalized = re.sub(r"\s+", " ", normalized).strip()
+
     try:
         amount_decimal = Decimal(str(total))
 

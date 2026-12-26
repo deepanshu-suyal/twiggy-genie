@@ -1,4 +1,5 @@
 
+import logging
 import json
 
 from langchain_core.tools import tool
@@ -7,58 +8,83 @@ from agent.mcp_client import TwiggyMCPClient
 from agent.request_context import user_access_token
 
 
+logger = logging.getLogger(__name__)
+
+
+
 async def call_mcp(tool_name: str, arguments: dict):
 
     token = user_access_token.get()
 
     if not token:
+        logger.error("MCP call %s failed: user token missing", tool_name)
         return {
             "success": False,
             "error": "Authentication token is missing."
         }
 
-    client = TwiggyMCPClient(token=token)
-
     try:
+        client = TwiggyMCPClient(token=token)
         await client.connect()
 
-        result = await client.call_tool(
-            tool_name,
-            arguments
-        )
+        try:
+            result = await client.call_tool(
+                tool_name,
+                arguments
+            )
 
-        for item in result.content:
+            for item in result.content:
+                if hasattr(item, "text"):
+                    try:
+                        response = json.loads(item.text)
+                    except json.JSONDecodeError:
+                        response = item.text
 
-            if hasattr(item, "text"):
-                try:
-                    response = json.loads(item.text)
-                except json.JSONDecodeError:
-                    response = item.text
+                    if result.is_error:
+                        logger.error(
+                            "MCP tool %s returned an error: %s",
+                            tool_name,
+                            response.get("error", "Unknown error")
+                            if isinstance(response, dict)
+                            else "Tool execution failed"
+                        )
+                        return {
+                            "success": False,
+                            "error": (
+                                response.get("error", "MCP tool execution failed.")
+                                if isinstance(response, dict)
+                                else str(response)
+                            )
+                        }
 
-                if result.is_error:
-                    return {
-                        "success": False,
-                        "error": response
-                    }
+                    if isinstance(response, dict) and response.get("success") is False:
+                        logger.error(
+                            "MCP tool %s failed: %s",
+                            tool_name,
+                            response.get("error", "Unknown error")
+                        )
 
-                return response
+                    return response
 
-        if result.is_error:
-            return {
-                "success": False,
-                "error": f"MCP tool failed: {tool_name}"
-            }
+            if result.is_error:
+                logger.error("MCP tool %s returned an empty error", tool_name)
+                return {
+                    "success": False,
+                    "error": f"MCP tool failed: {tool_name}"
+                }
 
-        return None
+            return None
+
+        finally:
+            await client.disconnect()
 
     except Exception:
+        logger.exception("MCP connection or tool call failed: %s", tool_name)
+
         return {
             "success": False,
             "error": f"Unable to execute MCP tool: {tool_name}"
         }
-
-    finally:
-        await client.disconnect()
 
 
 @tool

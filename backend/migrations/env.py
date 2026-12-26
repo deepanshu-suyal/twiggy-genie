@@ -1,11 +1,10 @@
 
+import os
 import sys
 from pathlib import Path
 from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config
-from sqlalchemy import pool
-
+from sqlalchemy import engine_from_config, pool
 from alembic import context
 
 # Add backend directory to Python path
@@ -14,33 +13,34 @@ sys.path.insert(
     str(Path(__file__).resolve().parents[1])
 )
 
-# Alembic configuration
 config = context.config
 
-# Configure logging
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# Import database configuration
+# Load database configuration
 from app.database.session import DATABASE_URL
-from app.database.base import Base
 
-# Import all models so Alembic can detect their tables
-from app.models import (
-    Restaurant,
-    Dish,
-    User,
-    UserProfile,
-    UserToken
-)
+# Use direct connection for migrations
+migration_url = os.getenv("DIRECT_DATABASE_URL") or DATABASE_URL
 
-# Use our existing database URL
+# Ensure psycopg 3 driver
+if migration_url.startswith("postgresql://"):
+    migration_url = migration_url.replace(
+        "postgresql://",
+        "postgresql+psycopg://",
+        1
+    )
+
 config.set_main_option(
     "sqlalchemy.url",
-    DATABASE_URL.replace("%", "%%")
+    migration_url.replace("%", "%%")
 )
 
-# Metadata for migration autogeneration
+# Register all models
+from app import models
+from app.database.base import Base
+
 target_metadata = Base.metadata
 
 
@@ -68,7 +68,7 @@ def run_migrations_online() -> None:
     with connectable.connect() as connection:
         context.configure(
             connection=connection,
-            target_metadata=target_metadata
+            target_metadata=target_metadata,
         )
 
         with context.begin_transaction():
